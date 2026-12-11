@@ -2,7 +2,9 @@
 
 A web-based IT incident management application built with the MERN stack (MongoDB, Express, React, Node.js). Users report technical issues, support agents work on them, and admins oversee everything, with **role-based access control enforced on the backend**.
 
-**Live demo:** _add your Render URL here after deploying_
+**Live demo:** https://incidenttracker-4znt.onrender.com
+
+> Hosted on Render's free tier: after about 15 minutes without visitors the app sleeps, so the first page load can take 30–60 seconds.
 
 ![Admin dashboard](screenshots/03-admin-dashboard.png)
 
