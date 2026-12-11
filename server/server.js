@@ -1,4 +1,5 @@
 require('dotenv').config({ quiet: true });
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
@@ -26,6 +27,15 @@ app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/incidents', incidentRoutes);
 app.use('/api/users', userRoutes);
+
+// In production, Express also serves the built React app (client/dist),
+// so the frontend and API share one URL and the auth cookie is first-party.
+if (process.env.NODE_ENV === 'production') {
+  const clientDist = path.join(__dirname, '..', 'client', 'dist');
+  app.use(express.static(clientDist));
+  // Any non-API GET request returns index.html so React Router can handle it.
+  app.get(/^(?!\/api).*/, (req, res) => res.sendFile(path.join(clientDist, 'index.html')));
+}
 
 app.use(notFound);
 app.use(errorHandler);

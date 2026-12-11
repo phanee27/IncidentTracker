@@ -8,7 +8,9 @@ const cookieOptions = () => {
   return {
     httpOnly: true, // not readable from JavaScript in the browser
     secure: isProduction, // HTTPS only in production
-    sameSite: isProduction ? 'none' : 'lax',
+    // The React app and the API share one origin (see server.js), so Lax is enough
+    // and it also stops the cookie from being sent on cross-site requests (CSRF).
+    sameSite: 'lax',
     path: '/',
   };
 };

@@ -2,6 +2,8 @@
 
 A web-based IT incident management application built with the MERN stack (MongoDB, Express, React, Node.js). Users report technical issues, support agents work on them, and admins oversee everything, with **role-based access control enforced on the backend**.
 
+**Live demo:** _add your Render URL here after deploying_
+
 ![Admin dashboard](screenshots/03-admin-dashboard.png)
 
 ---
@@ -19,11 +21,12 @@ A web-based IT incident management application built with the MERN stack (MongoD
 9. [Environment Variables](#environment-variables)
 10. [Running the Application](#running-the-application)
 11. [Admin Account Initialization](#admin-account-initialization)
-12. [Screenshots](#screenshots)
-13. [Testing](#testing)
-14. [Security Implementation](#security-implementation)
-15. [Known Limitations](#known-limitations)
-16. [AI Development Experience – Code0](#ai-development-experience--code0)
+12. [Deployment (Render)](#deployment-render)
+13. [Screenshots](#screenshots)
+14. [Testing](#testing)
+15. [Security Implementation](#security-implementation)
+16. [Known Limitations](#known-limitations)
+17. [AI Development Experience – Code0](#ai-development-experience--code0)
 
 ---
 
@@ -103,7 +106,8 @@ incident-tracker/
 │   ├── tests/                  Jest + Supertest API tests
 │   └── server.js               App setup and server start
 ├── postman/                    Postman collection for manual API testing
-└── screenshots/
+├── screenshots/
+└── package.json                Build/start scripts used for deployment (client + server as one service)
 ```
 
 **Request flow**
@@ -216,11 +220,9 @@ A ready-made Postman collection is in [`postman/Incident-Tracker.postman_collect
 - Node.js 18 or newer (developed with Node 26) and npm
 - Access to the MongoDB Atlas cluster, with your IP address added to the Atlas **Network Access** list
 
-The application lives in the `incident-tracker/` folder of the repository.
-
 ```bash
-git clone <your-repo-url>
-cd <repo-folder>/incident-tracker
+git clone https://github.com/phanee27/IncidentTracker.git
+cd IncidentTracker
 
 cd server
 npm install
@@ -246,7 +248,7 @@ cp .env.example .env
 | `MONGO_URI` | `mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/incident_tracker?retryWrites=true&w=majority` | Atlas connection string (Atlas → Connect → Drivers). Special characters in the password must be URL-encoded, e.g. `@` → `%40`, otherwise the driver reads part of the password as the host name |
 | `JWT_SECRET` | long random string | Secret used to sign tokens. Generate one with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
 | `JWT_EXPIRES_IN` | `1d` | Token (and cookie) lifetime |
-| `NODE_ENV` | `development` | `production` enables `Secure` + `SameSite=None` cookies |
+| `NODE_ENV` | `development` | `production` makes the cookie `Secure` (HTTPS only), hides error details and makes Express serve the built React app |
 | `CLIENT_URL` | `http://localhost:5173` | Allowed CORS origin (the React app) |
 | `ADMIN_NAME` | `Admin` | Used by the seed script |
 | `ADMIN_EMAIL` | `admin@example.com` | Used by the seed script |
@@ -256,7 +258,7 @@ cp .env.example .env
 
 | Variable | Default | Description |
 |---|---|---|
-| `VITE_API_URL` | `http://localhost:5000/api` | URL of the API. Required when the backend does not run on port 5000 (e.g. `http://localhost:5001/api` on macOS) |
+| `VITE_API_URL` | `http://localhost:5000/api` | URL of the API during development. Required when the backend does not run on port 5000 (e.g. `http://localhost:5001/api` on macOS). Ignored in production builds, which always call `/api` on the same domain |
 
 ```bash
 cd client
@@ -334,6 +336,49 @@ The script:
 
 After logging in as Admin, promote users to Support Agent on the **User Management** page.
 
+## Deployment (Render)
+
+In production the app runs as **one Render Web Service**: Express serves the REST API under `/api` and the built React app (`client/dist`) for every other path. Frontend and API share one URL, so the HttpOnly cookie is first-party and no CORS is involved.
+
+The root `package.json` provides the commands Render runs:
+
+| Script | Command |
+|---|---|
+| `npm run build` | Installs server and client dependencies, then builds the React app |
+| `npm start` | Starts the Express server |
+
+**Steps**
+
+1. **Push the repository to GitHub.**
+2. **Allow Render to reach Atlas.** Render's free tier has no fixed outbound IP, so in Atlas → *Network Access* add `0.0.0.0/0` (access from anywhere). The database is still protected by its username and password.
+3. **Create the service.** On [render.com](https://render.com): *New → Web Service*, connect the GitHub repository and set:
+
+   | Setting | Value |
+   |---|---|
+   | Root Directory | _(leave empty: the repository root)_ |
+   | Runtime | Node |
+   | Build Command | `npm run build` |
+   | Start Command | `npm start` |
+   | Instance Type | Free |
+   | Health Check Path | `/api/health` |
+
+4. **Add environment variables** (*Environment* tab):
+
+   | Variable | Value |
+   |---|---|
+   | `NODE_ENV` | `production` |
+   | `MONGO_URI` | Atlas connection string (password URL-encoded) |
+   | `JWT_SECRET` | A new long random string (do not reuse the development secret) |
+   | `JWT_EXPIRES_IN` | `1d` |
+   | `CLIENT_URL` | The service URL, e.g. `https://incident-tracker-xxxx.onrender.com` |
+
+   `PORT` is set by Render automatically. The `ADMIN_*` variables are not needed on Render.
+
+5. **Deploy.** Render runs the build, starts the server and checks `/api/health`.
+6. **Admin account.** If production uses the same Atlas database as development, the admin created with `npm run seed:admin` already exists. For a separate database, run the seed script locally with `MONGO_URI` pointing to it.
+
+Every push to the connected branch redeploys automatically.
+
 ## Screenshots
 
 The screenshots were taken from the app running locally with demo data.
@@ -387,7 +432,7 @@ All three roles were tested in the browser: registration (including duplicate em
 | Password storage | bcryptjs hash (10 salt rounds) in a Mongoose `pre('save')` hook. Passwords limited to 8–72 bytes, because bcrypt ignores bytes after 72 |
 | Password exposure | `select: false` on the schema and a `toJSON` transform that removes it from every response |
 | Authentication | Signed JWT (`JWT_SECRET`, `JWT_EXPIRES_IN`) in an **HttpOnly** cookie, so JavaScript in the page cannot read it |
-| Cookie settings | `HttpOnly`; `SameSite=Lax` in development; `Secure` + `SameSite=None` when `NODE_ENV=production`; expiry matches the token |
+| Cookie settings | `HttpOnly`; `SameSite=Lax` (not sent on cross-site requests, which helps against CSRF); `Secure` when `NODE_ENV=production`; expiry matches the token. In production the React app and API share one domain, so the cookie is first-party in every browser |
 | Token checks | `protect` middleware verifies the token, rejects invalid/expired tokens and loads the user from the database on every request, so role changes take effect immediately |
 | Authorization | Reusable `authorize(...roles)` middleware for route-level rules; ownership and field-level rules in controllers |
 | Mass assignment | Create/register pick fields explicitly; updates reject any field the role may not change; the `role` field is never read from register requests |
@@ -407,7 +452,8 @@ All three roles were tested in the browser: registration (including duplicate em
 - **No activity history**: only the current state of an incident is stored, not who changed what and when.
 - **Short incident ids** (`INC-` + last 6 characters of the ObjectId) are for display; they are not guaranteed to be sequential.
 - Title search uses a case-insensitive regular expression, which is fine for this scale but would need a text index for large datasets.
-- **`NODE_ENV` must be `production` when deployed**: otherwise cookies are sent without `Secure`, and `500` responses include stack traces.
+- **`NODE_ENV` must be `production` when deployed**: otherwise the React app is not served, cookies are sent without `Secure`, and `500` responses include stack traces.
+- **Render free tier sleeps** after about 15 minutes without traffic, so the first request afterwards takes 30–60 seconds.
 - Mongoose 8 is used instead of 9: the MongoDB driver bundled with Mongoose 9 cannot connect inside Jest's test sandbox.
 
 ## AI Development Experience – Code0
