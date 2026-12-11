@@ -6,6 +6,18 @@ A web-based IT incident management application built with the MERN stack (MongoD
 
 > Hosted on Render's free tier: after about 15 minutes without visitors the app sleeps, so the first page load can take 30–60 seconds.
 
+### Demo accounts
+
+Use these accounts to try each role on the live demo:
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | `admin@gmail.com` | `admin123` |
+| Support Agent | `agent1@gmail.com` | `agent1@123` |
+| Reporter | `phanee@gmail.com` | `phanee123` |
+
+New accounts created on the **Register** page are always Reporters. These are shared demo accounts, so please don't delete other people's incidents or change user roles.
+
 ![Admin dashboard](screenshots/03-admin-dashboard.png)
 
 ---
@@ -15,7 +27,7 @@ A web-based IT incident management application built with the MERN stack (MongoD
 1. [Problem Statement](#problem-statement)
 2. [Features](#features)
 3. [Technology Stack](#technology-stack)
-4. [Application Architecture](#application-architecture)
+4. [System Architecture](#system-architecture)
 5. [Role-Based Permission Matrix](#role-based-permission-matrix)
 6. [MongoDB Database Structure](#mongodb-database-structure)
 7. [API Endpoint Documentation](#api-endpoint-documentation)
@@ -23,12 +35,11 @@ A web-based IT incident management application built with the MERN stack (MongoD
 9. [Environment Variables](#environment-variables)
 10. [Running the Application](#running-the-application)
 11. [Admin Account Initialization](#admin-account-initialization)
-12. [Deployment (Render)](#deployment-render)
-13. [Screenshots](#screenshots)
-14. [Testing](#testing)
-15. [Security Implementation](#security-implementation)
-16. [Known Limitations](#known-limitations)
-17. [AI Development Experience – Code0](#ai-development-experience--code0)
+12. [Screenshots](#screenshots)
+13. [Testing](#testing)
+14. [Security Implementation](#security-implementation)
+15. [Known Limitations](#known-limitations)
+16. [AI Development Experience – Code0](#ai-development-experience--code0)
 
 ---
 
@@ -81,7 +92,74 @@ In many teams, IT issues are reported through chat messages, emails or in person
 | Auth & Security | JSON Web Tokens (`jsonwebtoken`), bcryptjs, cookie-parser, CORS, dotenv, express-validator |
 | Testing | Jest, Supertest, mongodb-memory-server (tests only), Postman |
 
-## Application Architecture
+## System Architecture
+
+### Overview
+
+```mermaid
+flowchart LR
+    subgraph Browser["User's browser"]
+        UI["React app<br/>React Router · Tailwind CSS"]
+        AX["Axios<br/>withCredentials: true"]
+    end
+
+    subgraph Server["Node.js + Express (one Render web service)"]
+        STATIC["Static files<br/>client/dist + SPA fallback"]
+        ROUTES["REST API routes<br/>/api/auth · /api/incidents · /api/users"]
+        MW["Middleware<br/>protect (JWT) · authorize (role) · validate"]
+        CTRL["Controllers<br/>auth · incident · user"]
+        MODELS["Mongoose models<br/>User · Incident"]
+        ERR["Central error handler"]
+    end
+
+    DB[("MongoDB Atlas<br/>incident_tracker<br/>users · incidents")]
+
+    UI -- "page requests" --> STATIC
+    UI --> AX
+    AX -- "HTTPS /api/* + HttpOnly JWT cookie" --> ROUTES
+    ROUTES --> MW --> CTRL --> MODELS --> DB
+    CTRL -. "thrown errors" .-> ERR
+```
+
+- **Frontend:** a React single-page app. All API calls go through one Axios instance in `services/api.js`, which sends the auth cookie automatically.
+- **Backend:** in production one Express server serves both the built React app and the REST API, so they share one URL and the login cookie is first-party.
+- **Database:** MongoDB Atlas, accessed only by the backend through Mongoose. Credentials stay in server environment variables.
+- **Local development:** Vite serves the React app on port 5173 and the API runs separately (port 5000, or 5001 on macOS). CORS allows the frontend's origin.
+
+### Request lifecycle
+
+Logging in, then updating an incident:
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant React as React app
+    participant API as Express API
+    participant MW as Middleware
+    participant Ctrl as Controller
+    participant DB as MongoDB Atlas
+
+    User->>React: Enter email and password
+    React->>API: POST /api/auth/login
+    API->>DB: Find user by email
+    DB-->>API: User with bcrypt hash
+    API->>API: bcrypt.compare, then sign JWT
+    API-->>React: 200 + Set-Cookie token (HttpOnly)
+
+    User->>React: Change an incident's status
+    React->>API: PUT /api/incidents/:id (cookie sent automatically)
+    API->>MW: protect: verify JWT, load user from DB
+    MW->>MW: express-validator rules
+    MW->>Ctrl: updateIncident
+    Ctrl->>DB: Find incident
+    Ctrl->>Ctrl: Check role, ownership, allowed fields, workflow
+    Ctrl->>DB: Save changes
+    Ctrl-->>React: 200 updated incident (or 400 / 403 / 404)
+```
+
+The frontend hides buttons a user is not allowed to use, but **every rule is enforced again on the backend**. The UI checks only keep the interface tidy.
+
+### Folder structure
 
 ```
 incident-tracker/
@@ -109,20 +187,8 @@ incident-tracker/
 │   └── server.js               App setup and server start
 ├── postman/                    Postman collection for manual API testing
 ├── screenshots/
-└── package.json                Build/start scripts used for deployment (client + server as one service)
+└── package.json                Root scripts: build the client and start the server as one service
 ```
-
-**Request flow**
-
-```
-React page → services/*.js (Axios, cookie sent automatically)
-  → Express route → protect (verify JWT, load user) → authorize (check role)
-  → express-validator rules → validate → controller (ownership + business rules)
-  → Mongoose model → MongoDB Atlas
-  → errors handled centrally by errorMiddleware
-```
-
-The frontend hides buttons a user is not allowed to use, but **every rule is enforced again on the backend**. The UI checks only keep the interface tidy.
 
 ## Role-Based Permission Matrix
 
@@ -337,49 +403,6 @@ The script:
 - creates the admin through the `User` model, whose `pre('save')` hook hashes the password with bcrypt, so no plain-text password is ever stored
 
 After logging in as Admin, promote users to Support Agent on the **User Management** page.
-
-## Deployment (Render)
-
-In production the app runs as **one Render Web Service**: Express serves the REST API under `/api` and the built React app (`client/dist`) for every other path. Frontend and API share one URL, so the HttpOnly cookie is first-party and no CORS is involved.
-
-The root `package.json` provides the commands Render runs:
-
-| Script | Command |
-|---|---|
-| `npm run build` | Installs server and client dependencies, then builds the React app |
-| `npm start` | Starts the Express server |
-
-**Steps**
-
-1. **Push the repository to GitHub.**
-2. **Allow Render to reach Atlas.** Render's free tier has no fixed outbound IP, so in Atlas → *Network Access* add `0.0.0.0/0` (access from anywhere). The database is still protected by its username and password.
-3. **Create the service.** On [render.com](https://render.com): *New → Web Service*, connect the GitHub repository and set:
-
-   | Setting | Value |
-   |---|---|
-   | Root Directory | _(leave empty: the repository root)_ |
-   | Runtime | Node |
-   | Build Command | `npm run build` |
-   | Start Command | `npm start` |
-   | Instance Type | Free |
-   | Health Check Path | `/api/health` |
-
-4. **Add environment variables** (*Environment* tab):
-
-   | Variable | Value |
-   |---|---|
-   | `NODE_ENV` | `production` |
-   | `MONGO_URI` | Atlas connection string (password URL-encoded) |
-   | `JWT_SECRET` | A new long random string (do not reuse the development secret) |
-   | `JWT_EXPIRES_IN` | `1d` |
-   | `CLIENT_URL` | The service URL, e.g. `https://incident-tracker-xxxx.onrender.com` |
-
-   `PORT` is set by Render automatically. The `ADMIN_*` variables are not needed on Render.
-
-5. **Deploy.** Render runs the build, starts the server and checks `/api/health`.
-6. **Admin account.** If production uses the same Atlas database as development, the admin created with `npm run seed:admin` already exists. For a separate database, run the seed script locally with `MONGO_URI` pointing to it.
-
-Every push to the connected branch redeploys automatically.
 
 ## Screenshots
 
